@@ -46,6 +46,11 @@ architecture neorv32_cfs_rtl of neorv32_cfs is
   signal cfs_reg_wr : cfs_regs_t; -- interface registers for WRITE accesses
   signal cfs_reg_rd : cfs_regs_t; -- interface registers for READ accesses
 
+  signal pim_ctrl_reg, pim_ctrl_wr : std_ulogic_vector(31 downto 0);
+  signal pim_done : std_ulogic;
+
+  signal debug_wr : std_ulogic_vector(31 downto 0);
+
 begin
 
   -- CFS Generics ---------------------------------------------------------------------------
@@ -64,7 +69,14 @@ begin
   --
   -- If the CFU output signals are to be used outside the chip, it is recommended to register these signals.
 
-  cfs_out_o <= (others => '0'); -- not used for this minimal example
+  -- cfs_out_o <= (others => '0'); -- not used for this minimal example
+
+  -- cfs_out_o : 32 bits
+  cfs_out_o(31 downto 0) <= pim_ctrl_reg; 
+  -- cfs_out_o(63 downto 32) <= debug_wr;
+
+  -- cfs_in_o  : 1 bit
+  pim_done <= cfs_in_i(0);
 
 
   -- Reset System ---------------------------------------------------------------------------
@@ -154,6 +166,7 @@ begin
       cfs_reg_wr(1) <= (others => '0');
       cfs_reg_wr(2) <= (others => '0');
       cfs_reg_wr(3) <= (others => '0');
+      pim_ctrl_wr   <= (others => '0');
       bus_rsp_o     <= rsp_terminate_c;
     elsif rising_edge(clk_i) then -- synchronous interface for read and write accesses
       -- transfer/access acknowledge --
@@ -164,6 +177,7 @@ begin
 
       -- defaults --
       bus_rsp_o.data <= (others => '0'); -- the output HAS TO BE ZERO if there is no actual (read) access
+      pim_ctrl_wr <= (others => '0');
 
       -- bus access --
       if (bus_req_i.stb = '1') then -- valid access cycle, STB is high for one cycle
@@ -182,6 +196,12 @@ begin
           if (bus_req_i.addr(15 downto 2) = "00000000000011") then
             cfs_reg_wr(3) <= bus_req_i.data;
           end if;
+          if (bus_req_i.addr(15 downto 2) = "00000000000100") then
+            pim_ctrl_wr <= bus_req_i.data;
+          end if;
+          if (bus_req_i.addr(15 downto 2) = "00000000000101") then
+            debug_wr <= bus_req_i.data;
+          end if;
 
         -- read access (word-wise) --
         else
@@ -190,6 +210,9 @@ begin
             when "00000000000001" => bus_rsp_o.data <= cfs_reg_rd(1);
             when "00000000000010" => bus_rsp_o.data <= cfs_reg_rd(2);
             when "00000000000011" => bus_rsp_o.data <= cfs_reg_rd(3);
+            when "00000000000100" => bus_rsp_o.data <= pim_ctrl_reg;
+            when "00000000000101" => bus_rsp_o.data <= cfs_in_i(32 downto 1);
+            when "00000000000110" => bus_rsp_o.data <= cfs_in_i(64 downto 33);
             when others           => bus_rsp_o.data <= (others => '0');
           end case;
         end if;
@@ -211,5 +234,21 @@ begin
   cfs_reg_rd(2) <= bit_rev_f(cfs_reg_wr(2)); -- bit reversal
   cfs_reg_rd(3) <= bswap_f(cfs_reg_wr(3)); -- byte swap (endianness conversion)
 
+
+  pim_ctrl_proc: process(rstn_i, clk_i)
+  begin
+    if (rstn_i = '0') then
+      pim_ctrl_reg <= (others => '0');
+    elsif rising_edge(clk_i) then
+      pim_ctrl_reg <= pim_ctrl_reg;
+
+      if (pim_done = '1') then
+        pim_ctrl_reg(31) <= '0';
+      elsif (pim_ctrl_wr(31) = '1') then
+        pim_ctrl_reg <= pim_ctrl_wr;
+      end if;
+
+    end if;
+  end process pim_ctrl_proc;
 
 end neorv32_cfs_rtl;
